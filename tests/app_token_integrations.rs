@@ -627,4 +627,28 @@ async fn token_providers_connect_by_checking_the_token_and_syncs_keep_outside_id
     assert_eq!(status, 200, "{restored}");
     assert_eq!(restored["provider"]["status"], "needs_credentials");
     assert!(restored["provider"]["token"].is_null());
+    // Removing a workspace integration hides it too; unrelated manual
+    // providers remain visible.
+    let (status, manual) = request(
+        &app,
+        "POST",
+        "/api/admin/providers/",
+        owner,
+        json!({"name":"Manual mail","kind":"smtp"}),
+    )
+    .await;
+    assert_eq!(status, 201, "{manual}");
+    assert_eq!(request(&app, "PUT", policy, owner, json!({})).await.0, 200);
+    assert_eq!(
+        request(&app, "GET", &detail, owner, Value::Null).await.0,
+        404
+    );
+    let (_, shown) = request(&app, "GET", "/api/admin/providers/", owner, Value::Null).await;
+    assert!(
+        shown["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "Manual mail")
+    );
 }

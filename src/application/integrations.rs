@@ -694,12 +694,13 @@ async fn require_available(connection: &mut PgConnection, name: &str) -> Result<
 
 /// The hosting platform supplies environment availability before credentials.
 /// Keep excluded records for their relations, but hide them and forget access.
-/// Unmentioned integrations retain their policy; manually configured services
-/// without a policy keep working.
+/// This is the full workspace policy: formerly managed integrations omitted
+/// from it become unavailable. Manually configured services without a policy
+/// keep working.
 pub(super) async fn availability(
     State(app): State<App>,
     headers: HeaderMap,
-    Json(policy): Json<BTreeMap<String, bool>>,
+    Json(mut policy): Json<BTreeMap<String, bool>>,
 ) -> Result<Json<Value>, ApiError> {
     let person = user(&app, &headers).await?;
     if !app.actor(&person).await?.is_superuser {
@@ -715,6 +716,14 @@ pub(super) async fn availability(
         ));
     }
     let mut tx = app.pool.begin().await.map_err(ApiError::internal)?;
+    let previous: Vec<String> =
+        sqlx::query_scalar("SELECT integration FROM app_integration_availability")
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(ApiError::internal)?;
+    for name in previous {
+        policy.entry(name).or_insert(false);
+    }
     for (name, enabled) in policy {
         sqlx::query("INSERT INTO app_integration_availability(integration,available) VALUES($1,$2) ON CONFLICT(integration) DO UPDATE SET available=EXCLUDED.available")
             .bind(&name).bind(enabled).execute(&mut *tx).await.map_err(ApiError::internal)?;
