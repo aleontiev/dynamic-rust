@@ -1626,6 +1626,10 @@ fn query_filters(
     Ok(())
 }
 fn row_filter(query: &mut QueryBuilder<'_, Postgres>, resource: &Resource) -> Result<(), ApiError> {
+    // Environment availability also applies to owners and elevated tasks.
+    if resource.plural_name == "providers" {
+        query.push(" AND NOT EXISTS (SELECT 1 FROM app_integration_availability a WHERE a.integration=app_records.data->>'integration' AND NOT a.available)");
+    }
     if let Some(filter) = &resource.effective_row_filter {
         query.push(" AND (");
         predicate(query, resource, filter)?;

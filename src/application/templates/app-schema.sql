@@ -6,6 +6,10 @@ CREATE TABLE IF NOT EXISTS app_records (
     updated timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS app_records_kind ON app_records(kind);
+CREATE TABLE IF NOT EXISTS app_integration_availability (
+    integration text PRIMARY KEY,
+    available boolean NOT NULL
+);
 CREATE UNIQUE INDEX IF NOT EXISTS app_identity_provider_subject ON app_records((data->>'provider'),(data->>'subject')) WHERE kind='identities';
 DROP INDEX IF EXISTS app_identity_subject;
 CREATE TABLE IF NOT EXISTS app_sessions (

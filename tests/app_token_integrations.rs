@@ -542,4 +542,89 @@ async fn token_providers_connect_by_checking_the_token_and_syncs_keep_outside_id
     .await
     .unwrap();
     assert!(secret.is_none());
+
+    // The workspace's environment policy applies even to owners and system tasks.
+    let policy = "/api/admin/integration-availability/";
+    assert_eq!(
+        request(&app, "PUT", policy, clerk, json!({"ledger":false}))
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        request(&app, "PATCH", &detail, owner, json!({"token":"good-token"}))
+            .await
+            .0,
+        200
+    );
+    let (status, result) = request(
+        &app,
+        "PUT",
+        policy,
+        owner,
+        json!({"ledger":false,"future":false}),
+    )
+    .await;
+    assert_eq!(status, 200, "{result}");
+    state.registry.migrate(&pool).await.unwrap();
+    let (_, hidden) = request(&app, "GET", "/api/admin/providers/", owner, Value::Null).await;
+    assert!(
+        !hidden["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["integration"] == "ledger")
+    );
+    assert_eq!(
+        request(&app, "GET", &detail, owner, Value::Null).await.0,
+        404
+    );
+    assert_eq!(
+        request(&app, "POST", &connect, owner, json!({})).await.0,
+        404
+    );
+    assert_eq!(
+        request(&app, "PATCH", &detail, owner, json!({"token":"good-token"}))
+            .await
+            .0,
+        404
+    );
+    let has_secret: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM app_integration_secrets WHERE provider='ledger' AND client_secret IS NOT NULL)"
+    ).fetch_one(&pool).await.unwrap();
+    assert!(!has_secret);
+    enqueue(&pool, "pull_collections", "excluded").await;
+    task_runner::drain(&state, Duration::from_secs(10))
+        .await
+        .unwrap();
+    assert!(
+        task(&pool, "excluded")
+            .await
+            .1
+            .unwrap()
+            .contains("not available in this environment")
+    );
+
+    // Policy can arrive before a new integration is registered: it is not seeded.
+    let mut extended = self::registry(&base);
+    extended
+        .integration(Integration::token("future", "Future"))
+        .unwrap();
+    extended.migrate(&pool).await.unwrap();
+    let seeded: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM app_records WHERE kind='providers' AND data->>'integration'='future')"
+    ).fetch_one(&pool).await.unwrap();
+    assert!(!seeded);
+
+    // Changing the target restores the same record, but never its old credentials.
+    assert_eq!(
+        request(&app, "PUT", policy, owner, json!({"ledger":true}))
+            .await
+            .0,
+        200
+    );
+    let (status, restored) = request(&app, "GET", &detail, owner, Value::Null).await;
+    assert_eq!(status, 200, "{restored}");
+    assert_eq!(restored["provider"]["status"], "needs_credentials");
+    assert!(restored["provider"]["token"].is_null());
 }

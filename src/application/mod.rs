@@ -802,6 +802,7 @@ pub fn router(app: App) -> Router {
         .route("/integrations/{name}/callback",get(integrations::callback))
         .route("/admin/",get(metadata).options(metadata)).route("/admin/users/me/",get(me))
         .route("/admin/files/",axum::routing::post(files::begin))
+        .route("/admin/integration-availability/",axum::routing::put(integrations::availability))
         .route("/admin/files/{id}/",axum::routing::put(files::receive))
         .route("/admin/{kind}/{id}/files/{field}/",get(files::download))
         .route("/admin/{kind}/",get(list).options(options).post(create))

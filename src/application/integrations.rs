@@ -26,6 +26,7 @@ use super::{
 };
 use crate::{ApiError, FieldErrors, FieldKind};
 use axum::{
+    Json,
     extract::{Path, Query, State},
     http::HeaderMap,
     response::{IntoResponse, Redirect, Response},
@@ -661,6 +662,9 @@ impl Hook for Providers {
         previous: Option<&Value>,
         record: &mut Value,
     ) -> Result<(), ApiError> {
+        if let Some(name) = record["integration"].as_str() {
+            require_available(context.connection, name).await?;
+        }
         match (operation, previous) {
             ("create", _) => created(context, record).await,
             ("update", Some(previous)) => changed(context, previous, record).await,
@@ -668,6 +672,67 @@ impl Hook for Providers {
             _ => Ok(()),
         }
     }
+}
+
+async fn available(connection: &mut PgConnection, name: &str) -> Result<bool, ApiError> {
+    sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM app_integration_availability WHERE integration=$1 AND NOT available)")
+        .bind(name)
+        .fetch_one(connection)
+        .await
+        .map_err(ApiError::internal)
+}
+
+async fn require_available(connection: &mut PgConnection, name: &str) -> Result<(), ApiError> {
+    if available(connection, name).await? {
+        Ok(())
+    } else {
+        Err(ApiError::Conflict(format!(
+            "{name} is not available in this environment."
+        )))
+    }
+}
+
+/// The hosting platform supplies environment availability before credentials.
+/// Keep excluded records for their relations, but hide them and forget access.
+/// Unmentioned integrations retain their policy; manually configured services
+/// without a policy keep working.
+pub(super) async fn availability(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(policy): Json<BTreeMap<String, bool>>,
+) -> Result<Json<Value>, ApiError> {
+    let person = user(&app, &headers).await?;
+    if !app.actor(&person).await?.is_superuser {
+        return Err(ApiError::Forbidden);
+    }
+    if policy.len() > 1000
+        || policy
+            .keys()
+            .any(|name| !super::extensions::identifier(name))
+    {
+        return Err(ApiError::Parse(
+            "Invalid integration availability policy.".into(),
+        ));
+    }
+    let mut tx = app.pool.begin().await.map_err(ApiError::internal)?;
+    for (name, enabled) in policy {
+        sqlx::query("INSERT INTO app_integration_availability(integration,available) VALUES($1,$2) ON CONFLICT(integration) DO UPDATE SET available=EXCLUDED.available")
+            .bind(&name).bind(enabled).execute(&mut *tx).await.map_err(ApiError::internal)?;
+        if !enabled {
+            sqlx::query("UPDATE app_integration_secrets SET client_secret=NULL,access_token=NULL,refresh_token=NULL,expires=NULL,updated=now() WHERE split_part(provider,':',1)=$1")
+                .bind(&name).execute(&mut *tx).await.map_err(ApiError::internal)?;
+            sqlx::query("DELETE FROM app_integration_states WHERE split_part(provider,':',1)=$1")
+                .bind(&name)
+                .execute(&mut *tx)
+                .await
+                .map_err(ApiError::internal)?;
+            sqlx::query("UPDATE app_records SET data=(data-'token'-'client_secret'-'client_id'-'base_url'-'connected_at'-'connected_by')||'{\"status\":\"needs_credentials\",\"account\":{},\"error\":null}'::jsonb WHERE kind='providers' AND data->>'integration'=$1")
+                .bind(&name).execute(&mut *tx).await.map_err(ApiError::internal)?;
+        }
+    }
+    sync_providers(&mut tx, &app.registry).await?;
+    tx.commit().await.map_err(ApiError::internal)?;
+    Ok(Json(json!({"configured":true})))
 }
 fn filled(value: &Value) -> bool {
     value.as_str().is_some_and(|text| !text.trim().is_empty())
@@ -1086,6 +1151,9 @@ pub(super) async fn sync_providers(
         .get("providers")
         .map(|model| &model.resource);
     for integration in registry.integrations.values() {
+        if !available(connection, &integration.name).await? {
+            continue;
+        }
         if let Some(per) = &integration.per {
             let linked = providers
                 .and_then(|resource| resource.field(per))
@@ -1177,6 +1245,7 @@ pub(super) async fn ensure(
     name: &str,
     id: Uuid,
 ) -> Result<Uuid, ApiError> {
+    require_available(context.connection, name).await?;
     let integration = context
         .registry
         .integrations
@@ -1674,6 +1743,7 @@ async fn current(
     serving: Serving,
 ) -> Result<Connection, ApiError> {
     let name = &integration.name;
+    require_available(connection, name).await?;
     let main = main_record(connection, name).await.unwrap_or(Value::Null);
     let record = match (serving, field) {
         (Serving::Record(id), Some(field)) => sqlx::query_scalar(&format!(
