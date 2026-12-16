@@ -117,6 +117,7 @@ mod tests {
             through_target_column: None,
             related_resource: None,
             relation_order: Vec::new(),
+            relation_filter: crate::RelationFilter::default(),
             link,
         }
     }

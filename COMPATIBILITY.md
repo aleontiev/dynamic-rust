@@ -24,3 +24,18 @@ It does not claim complete compatibility with every Dynamic REST implementation.
 | Authentication and tenancy | Host application | intentionally outside this crate |
 
 `cargo test --all-features` and strict Clippy are the local conformance gate.
+
+### Relation querysets
+
+A relation field can declare `"relation_filter": {"owner__active": true,
+"created__gte": {"relative_days": -7}}`. The predicates are conjunctive.
+Read `field.relation_filter.predicates()` in the storage adapter. Resolve
+paths against the related model, bind scalar values and calculate the
+inclusive date boundary at read time. Validate paths when loading a schema.
+Intersect these predicates with permissions and request filters before
+fetching IDs or rows, ordering, counts and pagination. Scope them to that
+field so direct reads and other relationships retain their own semantics.
+
+Omitted filters default to empty. Rust struct literals need
+`relation_filter: RelationFilter::default()`. The protocol library supplies
+the validated predicates. Each storage implementation supplies query execution.

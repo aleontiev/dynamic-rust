@@ -282,6 +282,7 @@ impl Model {
             through_target_column: None,
             related_resource: None,
             relation_order: vec![],
+            relation_filter: crate::RelationFilter::default(),
             link: RelationLink::Default,
         });
         self

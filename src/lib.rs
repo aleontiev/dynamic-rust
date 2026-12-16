@@ -11,6 +11,7 @@ mod metadata;
 mod payload;
 mod permissions;
 mod query;
+mod relation_filter;
 mod render;
 mod representation;
 mod resource;
@@ -34,6 +35,7 @@ pub use permissions::{
     resource_for_principal, resource_for_principal_operation, role_grants_operation, row_filter,
 };
 pub use query::{Filter, FilterOperator, QueryFeatures, Sort};
+pub use relation_filter::{RelationFilter, RelationPredicate};
 pub use render::{RenderedRelation, RenderedRow, RowRenderer};
 pub use representation::{normalize_field_value, sanitize, tag_resource};
 pub use resource::{

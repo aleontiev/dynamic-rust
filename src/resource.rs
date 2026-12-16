@@ -83,6 +83,9 @@ pub struct Field {
     /// Ordering declared by a relation field's queryset.
     #[serde(default)]
     pub relation_order: Vec<Sort>,
+    /// Fixed predicates on this relation, enforced by the storage adapter.
+    #[serde(default, skip_serializing_if = "crate::RelationFilter::is_empty")]
+    pub relation_filter: crate::RelationFilter,
     #[serde(default)]
     pub link: RelationLink,
 }
