@@ -139,6 +139,9 @@ pub fn selected_fields<'a>(
                     return list_fields.contains(&field.name);
                 }
             }
+            // A true wildcard in request_fields is consumed by Dynamic
+            // REST's initializer without expanding deferred fields. Only
+            // its Python include_fields='*' argument expands all fields.
             !field.deferred || requested.is_some()
         })
         .collect())
@@ -147,6 +150,55 @@ pub fn selected_fields<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::FieldKind;
+
+    fn resource() -> Resource {
+        let fields = [
+            ("id", false, FieldKind::String),
+            ("deferred_value", true, FieldKind::String),
+            ("groups", true, FieldKind::Relation),
+        ]
+        .into_iter()
+        .map(|(name, deferred, kind)| Field {
+            name: name.into(),
+            label: None,
+            description: None,
+            source: name.into(),
+            column: Some(name.into()),
+            kind,
+            required: false,
+            read_only: false,
+            write_only: false,
+            hidden: false,
+            deferred,
+            nullable: true,
+            many: false,
+            immutable: false,
+            only_update: false,
+            create: None,
+            creator: false,
+            decimal_places: None,
+            related_table: None,
+            related_pk_column: None,
+            reverse_column: None,
+            through_table: None,
+            through_source_column: None,
+            through_target_column: None,
+            related_resource: None,
+            relation_order: Vec::new(),
+            link: crate::RelationLink::Default,
+        })
+        .collect();
+        Resource {
+            namespace: "admin".into(),
+            name: "thing".into(),
+            plural_name: "things".into(),
+            table: "things".into(),
+            id_field: "id".into(),
+            fields,
+            ..Resource::default()
+        }
+    }
 
     #[test]
     fn parses_nested_fields_and_applies_excludes_after_includes() {
@@ -167,5 +219,38 @@ mod tests {
     fn rejects_empty_non_terminal_segment() {
         let error = SelectionTree::parse(&["groups..name".into()], &[]).unwrap_err();
         assert!(error.to_string().contains("not a valid field"));
+    }
+
+    #[test]
+    fn request_wildcard_keeps_deferred_fields_deferred() {
+        let resource = resource();
+        let query = QueryFeatures::parse("include[]=*", 100).unwrap();
+        let selected = selected_fields(&resource, Some(&query), true).unwrap();
+        assert!(selected.iter().any(|field| field.name == "id"));
+        assert!(!selected.iter().any(|field| field.name == "deferred_value"));
+        assert!(!selected.iter().any(|field| field.name == "groups"));
+    }
+
+    #[test]
+    fn nested_exclusion_selects_an_otherwise_deferred_relation() {
+        let resource = resource();
+        let query = QueryFeatures::parse("exclude[]=groups.name", 100).unwrap();
+        let selected = selected_fields(&resource, Some(&query), true).unwrap();
+
+        assert!(selected.iter().any(|field| field.name == "groups"));
+        let tree = SelectionTree::parse(&query.include, &query.exclude).unwrap();
+        let Some(FieldSelection::Nested(groups)) = tree.get("groups") else {
+            panic!("groups should be selected as a nested relation")
+        };
+        assert_eq!(groups.get("name"), Some(&FieldSelection::Exclude));
+    }
+
+    #[test]
+    fn trailing_dot_selects_relation_defaults() {
+        let tree = SelectionTree::parse(&["groups.".into()], &[]).unwrap();
+        let Some(FieldSelection::Nested(groups)) = tree.get("groups") else {
+            panic!("groups should be selected as a nested relation")
+        };
+        assert!(groups.is_empty());
     }
 }

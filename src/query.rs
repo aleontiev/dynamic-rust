@@ -143,6 +143,15 @@ impl QueryFeatures {
         Self::parse_with_page_size(raw, 50, max_page_size)
     }
 
+    /// Read the last debug flag using Django's query parameter truthiness.
+    #[must_use]
+    pub fn debug_requested(raw: &str) -> bool {
+        url::form_urlencoded::parse(raw.as_bytes())
+            .filter(|(key, _)| key == "debug")
+            .last()
+            .is_some_and(|(_, value)| truthy(&value))
+    }
+
     /// Parse with an application-specific default page size.
     ///
     /// # Errors
@@ -402,5 +411,41 @@ mod tests {
     #[test]
     fn rejects_malformed_filter() {
         assert!(QueryFeatures::parse("filter{status=late", 100).is_err());
+    }
+
+    #[test]
+    fn debug_uses_the_last_value_and_django_truthiness() {
+        for (query, expected) in [
+            ("", false),
+            ("debug=1&debug=FaLsE", false),
+            ("debug=0&debug=yes", true),
+            ("debug", false),
+            ("d%65bug=1", true),
+        ] {
+            assert_eq!(QueryFeatures::debug_requested(query), expected);
+            assert_eq!(QueryFeatures::parse(query, 50).unwrap().debug, expected);
+        }
+    }
+
+    #[test]
+    fn accepts_ember_range_filter_array_suffix() {
+        let query = QueryFeatures::parse(
+            "filter%7Bstart_date.range%7D[]=2024-09-10&filter%7Bstart_date.range%7D[]=2026-09-10&combine=sum(collected)%20as%20collected%2C%20sum(amount)%20as%20amount&combine.over=auto(end_date)&exclude_count=1&exclude_links=1",
+            100,
+        )
+        .unwrap();
+
+        assert_eq!(query.filters.len(), 1);
+        assert_eq!(query.filters[0].field, "start_date");
+        assert_eq!(query.filters[0].operator, FilterOperator::Range);
+        assert_eq!(query.filters[0].values, ["2024-09-10", "2026-09-10"]);
+        assert_eq!(
+            query.combine.get("").expect("combine expression"),
+            &["sum(collected) as collected, sum(amount) as amount"]
+        );
+        assert_eq!(
+            query.combine.get("over").expect("combine over"),
+            &["auto(end_date)"]
+        );
     }
 }

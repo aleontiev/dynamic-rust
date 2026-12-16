@@ -11,6 +11,7 @@ mod metadata;
 mod payload;
 mod permissions;
 mod query;
+mod render;
 mod representation;
 mod resource;
 mod response;
@@ -33,10 +34,11 @@ pub use permissions::{
     resource_for_principal, resource_for_principal_operation, role_grants_operation, row_filter,
 };
 pub use query::{Filter, FilterOperator, QueryFeatures, Sort};
+pub use render::{RenderedRelation, RenderedRow, RowRenderer};
 pub use representation::{normalize_field_value, sanitize, tag_resource};
 pub use resource::{
     Action, Field, FieldKind, PermissionFilter, PermissionSet, RelationLink, Resource,
-    ResourceStore,
+    ResourceMode, ResourceStore,
 };
 pub use response::{ApiDocument, PageMeta};
 pub use router::{DynamicRouter, RouteRegistration};

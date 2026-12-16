@@ -33,6 +33,12 @@ pub enum ApiError {
     RawBadRequest(String),
     #[error("validation failed")]
     Validation(FieldErrors),
+    /// Field errors as a top-level object, without a detail envelope.
+    #[error("validation failed")]
+    FieldErrors(FieldErrors),
+    /// A complete JSON error body, including arrays for bulk requests.
+    #[error("{0}")]
+    BadRequest(Value),
     #[error("conflict: {0}")]
     Conflict(String),
     #[error("internal server error")]
@@ -49,13 +55,14 @@ impl ApiError {
 #[cfg(feature = "axum")]
 impl IntoResponse for ApiError {
     fn into_response(self) -> axum::response::Response {
-        let error = match self {
+        let (status, detail) = match self {
+            Self::BadRequest(body) => return (StatusCode::BAD_REQUEST, Json(body)).into_response(),
+            Self::FieldErrors(errors) => {
+                return (StatusCode::BAD_REQUEST, Json(errors)).into_response();
+            }
             Self::RawBadRequest(message) => {
                 return (StatusCode::BAD_REQUEST, Json(Value::String(message))).into_response();
             }
-            error => error,
-        };
-        let (status, detail) = match error {
             Self::Unauthenticated => (
                 StatusCode::UNAUTHORIZED,
                 Value::String("Authentication credentials were not provided.".into()),
@@ -75,7 +82,6 @@ impl IntoResponse for ApiError {
                 Value::String(format!("Not implemented: {name}")),
             ),
             Self::Parse(message) => (StatusCode::BAD_REQUEST, Value::String(message)),
-            Self::RawBadRequest(_) => unreachable!(),
             Self::Validation(errors) => (
                 StatusCode::BAD_REQUEST,
                 serde_json::to_value(errors).unwrap_or(Value::Null),
@@ -96,4 +102,32 @@ impl IntoResponse for ApiError {
 #[cfg(feature = "axum")]
 fn tracing_error(error: &(dyn std::error::Error + Send + Sync)) {
     tracing::error!(error = %error, "dynamic REST request failed");
+}
+
+#[cfg(all(test, feature = "application"))]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn bad_requests_keep_the_selected_wire_shape() {
+        let fields = FieldErrors::from([("count".into(), vec!["Invalid".into()])]);
+        let bulk = json!([{}, {"count":["Invalid"]}]);
+        for (error, expected) in [
+            (
+                ApiError::Validation(fields.clone()),
+                json!({"detail":fields}),
+            ),
+            (ApiError::FieldErrors(fields.clone()), json!(fields)),
+            (ApiError::BadRequest(bulk.clone()), bulk),
+            (ApiError::RawBadRequest("Invalid".into()), json!("Invalid")),
+        ] {
+            let response = error.into_response();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            let body = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
+        }
+    }
 }

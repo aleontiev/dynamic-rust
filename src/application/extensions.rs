@@ -215,6 +215,7 @@ pub struct Model {
 impl Model {
     pub fn new(plural: &str, singular: &str) -> Self {
         let resource = Resource {
+            mode: crate::ResourceMode::Strict,
             namespace: "admin".into(),
             name: singular.into(),
             plural_name: plural.into(),
@@ -264,6 +265,7 @@ impl Model {
             required: false,
             read_only: false,
             write_only: false,
+            hidden: false,
             deferred: false,
             nullable: true,
             many: false,

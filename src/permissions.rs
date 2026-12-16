@@ -33,12 +33,12 @@ pub fn row_filter(
             .get(role)
             .and_then(|operations| operations.get(operation))
         else {
-            // A role granted the operation without declaring a row filter is
-            // unrestricted; only roles with a filter narrow what they see.
-            if resource
-                .role_grants
-                .get(role)
-                .is_some_and(|operations| operations.iter().any(|value| value == operation))
+            // Extracted Django grants need explicit filters, even in mixed roles.
+            if resource.mode == crate::ResourceMode::Strict
+                && resource
+                    .role_grants
+                    .get(role)
+                    .is_some_and(|operations| operations.iter().any(|value| value == operation))
             {
                 return PermissionFilter::All;
             }
@@ -296,6 +296,7 @@ mod tests {
 
     fn resource() -> Resource {
         Resource {
+            mode: crate::ResourceMode::Strict,
             namespace: "admin".into(),
             name: "record".into(),
             plural_name: "records".into(),
@@ -311,6 +312,7 @@ mod tests {
                 required: false,
                 read_only: false,
                 write_only: false,
+                hidden: false,
                 deferred: false,
                 nullable: false,
                 many: false,
@@ -445,6 +447,106 @@ mod tests {
             resource
                 .validate_input_for(json!({}), "PATCH")
                 .expect("partial update")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn django_row_visibility_requires_explicit_filters() {
+        let mut resource = resource();
+        let roles = BTreeSet::from(["Admin".into(), "Reader".into()]);
+        let principal = Some(Principal {
+            id: "actor",
+            roles: &roles,
+            is_superuser: false,
+        });
+        resource.role_filters.insert(
+            "Reader".into(),
+            BTreeMap::from([(
+                "list".into(),
+                PermissionFilter::Condition {
+                    lookup: "public".into(),
+                    value: json!(true),
+                },
+            )]),
+        );
+        assert!(matches!(
+            row_filter(&resource, principal, "list"),
+            PermissionFilter::All
+        ));
+        resource.mode = crate::ResourceMode::Django;
+        let effective = resource_for_principal_operation(&resource, principal, "GET", "list");
+        assert!(
+            matches!(effective.effective_row_filter, Some(PermissionFilter::Condition { lookup, .. }) if lookup == "public")
+        );
+        assert!(matches!(
+            row_filter(&resource, principal, "read"),
+            PermissionFilter::None
+        ));
+        let admin = Some(Principal {
+            id: "root",
+            roles: &roles,
+            is_superuser: true,
+        });
+        assert_eq!(
+            crate::resource_metadata(&resource, admin)["permissions"]["delete"],
+            false
+        );
+        resource.mode = crate::ResourceMode::Strict;
+        assert_eq!(
+            crate::resource_metadata(&resource, admin)["permissions"]["delete"],
+            true
+        );
+    }
+
+    #[test]
+    fn django_integer_validation_is_opt_in() {
+        let mut resource = resource();
+        resource.fields[0].kind = FieldKind::Integer;
+        resource.metadata = Some(json!({"fields":{"secret":{"min_value":1}}}));
+        let input = json!({"secret":"0"});
+        assert_eq!(
+            resource.validate_input(input.clone()).unwrap()["secret"],
+            "0"
+        );
+        resource.mode = crate::ResourceMode::Django;
+        assert!(
+            matches!(resource.validate_input(input), Err(crate::ApiError::FieldErrors(fields)) if fields.contains_key("secret"))
+        );
+    }
+
+    #[test]
+    fn ignores_fields_that_drf_excludes_from_writable_fields() {
+        let mut resource = resource();
+        resource.fields[0].read_only = true;
+        assert!(resource.validate_input(json!({"secret":0})).is_err());
+        assert!(resource.validate_input(json!({"unknown":0})).is_err());
+        resource.mode = crate::ResourceMode::Django;
+        assert!(
+            resource
+                .validate_input_for(json!({"secret": "ignored", "unknown": true}), "PATCH")
+                .unwrap()
+                .is_empty()
+        );
+        resource.fields[0].read_only = false;
+        resource.fields[0].immutable = true;
+        assert!(
+            resource
+                .validate_input_for(json!({"secret": "ignored"}), "PATCH")
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            resource
+                .validate_input_for(json!({"secret": "accepted"}), "POST")
+                .unwrap()["secret"],
+            "accepted"
+        );
+        resource.fields[0].hidden = true;
+        assert!(
+            resource
+                .validate_input_for(json!({"secret": "ignored"}), "POST")
+                .unwrap()
                 .is_empty()
         );
     }

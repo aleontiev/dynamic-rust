@@ -100,6 +100,7 @@ mod tests {
             required: false,
             read_only: true,
             write_only: false,
+            hidden: false,
             deferred: true,
             nullable: true,
             many,
@@ -122,6 +123,7 @@ mod tests {
 
     fn resource() -> Resource {
         Resource {
+            mode: crate::ResourceMode::Strict,
             namespace: "v2".into(),
             name: "cat".into(),
             plural_name: "cats".into(),

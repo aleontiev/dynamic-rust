@@ -122,6 +122,7 @@ mod tests {
             required: false,
             read_only: false,
             write_only: false,
+            hidden: false,
             deferred: false,
             nullable: false,
             many: false,
